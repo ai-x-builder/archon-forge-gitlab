@@ -1,0 +1,16 @@
+{
+  "name": "archon-forge-gitlab",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "build": "bun --no-env-file scripts/build.ts",
+    "test": "bun --no-env-file test ./test",
+    "smoke": "bun --no-env-file scripts/smoke.ts"
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  }
+}
