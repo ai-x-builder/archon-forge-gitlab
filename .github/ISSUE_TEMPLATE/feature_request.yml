@@ -1,0 +1,46 @@
+name: Feature Request
+description: Suggest a new capability or improvement for the Archon GitLab Forge plugin.
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target area
+      multiple: true
+      options:
+        - Installation and plugin discovery
+        - Host configuration and authentication
+        - Repository and URL resolution
+        - Issues, labels, and polling
+        - Comments and discussions
+        - Merge requests
+        - CI checks and job logs
+        - Documentation
+        - New Forge capability
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and impact
+      description: What are you trying to do in your workflow? Describe the limitation and who it affects. Omit tokens and private project details.
+      placeholder: When Archon starts work on an unassigned GitLab issue, teammates sometimes pick up the same task.
+    validations:
+      required: true
+
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: What should the plugin let you do? Mention any relevant GitLab version or permission constraints.
+      placeholder: I want my workflow to assign the issue to a designated user when work starts.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How would you verify the change? Include any existing behavior that should stay the same.
+      placeholder: An unassigned issue gains the designated assignee. An issue that already has an assignee stays unchanged.

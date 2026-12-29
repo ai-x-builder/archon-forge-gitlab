@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report unexpected behavior in the Archon GitLab Forge plugin.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Remove tokens, authorization headers, private hostnames, and project paths from commands, logs, and screenshots.
+        Never paste a full `.env` file or CI job log.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - Installation and plugin discovery
+        - Host configuration and authentication
+        - Repository and URL resolution
+        - Issues, labels, and polling
+        - Comments and discussions
+        - Merge requests
+        - CI checks and job logs
+        - Documentation
+        - Other or unsure
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the starting state and the smallest command or Forge request that reproduces the problem.
+      placeholder: |
+        1. Install the plugin from a GitHub release.
+        2. Run `archon forge resolve --json --data '{"remote":"git@gitlab.com:group/subgroup/project.git"}'`.
+        3. Check the returned `repo.path`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What result or change in GitLab did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: |
+        What happened? Include `error.kind`, `error.status`, or `mutation.outcome` if available.
+        If a write may have succeeded, check GitLab before retrying and describe what you found.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Include the Archon and plugin versions, installation method, OS, and architecture.
+        Specify GitLab.com or self-managed GitLab and its version if known.
+      placeholder: |
+        Archon v0.21.0, archon-forge-gitlab v0.1.0 (GitHub release)
+        macOS arm64, GitLab.com
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted logs or screenshots
+      description: Share only the excerpts needed to show the failure.
