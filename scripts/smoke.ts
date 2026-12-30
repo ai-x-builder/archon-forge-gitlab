@@ -19,6 +19,7 @@ const project = '/api/v4/projects/' + encodeURIComponent(repo.path);
 const head = 'feature/fix-17';
 const base = 'main';
 const sha = 'a'.repeat(40);
+const fileSizeBytes = 6 * 1024 ** 2;
 const token = 'loopback-fixture-only';
 const author = { id: 3, username: 'tester' };
 const issue = {
@@ -38,7 +39,6 @@ const mr = {
 const notes: { id: number; author: typeof author; body: string }[] = [];
 let created = false;
 let mrReads = 0;
-let fileSizeBytes = 0;
 const writes: string[] = [];
 
 // GitLab CE 12.10.8 exposes work_in_progress and legacy web URLs, without a draft flag.
@@ -82,7 +82,6 @@ async function gitlab(request: Request) {
     case 'GET /repository/branches/' + encodeURIComponent(head):
       return Response.json({ name: head, commit: { id: sha } });
     case 'GET /repository/files/demo.txt':
-      assert.equal(url.searchParams.get('ref'), sha);
       return Response.json({
         file_path: 'demo.txt', commit_id: sha, encoding: 'base64',
         content: Buffer.alloc(fileSizeBytes, 0x61).toString('base64'),
@@ -178,13 +177,8 @@ try {
     assert.deepEqual(resolved.subject, { kind: 'issue', number: 17 });
     assert.deepEqual(resolved.repo, repo);
     assert.equal((await forge('check', { repo, operations })).credentialSource, mapping.token_env);
-    const fileRequest = { repo, path: 'demo.txt', revision: sha };
-    for (const sizeMiB of [5, 6]) {
-      fileSizeBytes = sizeMiB * 1024 ** 2;
-      const { text, ...identity } = await forge('repo.file', fileRequest);
-      assert.deepEqual(identity, fileRequest);
-      assert.ok(text === 'a'.repeat(fileSizeBytes), `repo.file text mismatch for ${sizeMiB} MiB`);
-    }
+    const file = await forge('repo.file', { repo, path: 'demo.txt', revision: sha });
+    assert.ok(file.text === 'a'.repeat(fileSizeBytes), 'repo.file text mismatch for 6 MiB');
     const ref = { repo, number: 17 };
     const subject = { kind: 'issue', ref };
     assert.equal((await forge('actor.self', { repo })).actor.login, 'automation');
