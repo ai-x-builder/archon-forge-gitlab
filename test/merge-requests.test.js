@@ -360,68 +360,84 @@ describe('GitLab merge requests', () => {
 
   const branchPath = projectPath + '/repository/branches/dev';
   const comparePath = projectPath + '/repository/compare';
+  const readsWithComparison = [mrPath, branchPath, comparePath, mrPath, branchPath];
+  const mergeStateFields = { ref, head_revision: head, base_branch: 'dev', merge_commit: null };
 
   function observeMergeState({
     initialTip = base,
     finalTip = initialTip,
+    initialStatus = 'mergeable',
+    finalStatus = initialStatus,
     comparison = { commits: [], commit: null, compare_same_ref: false },
   }) {
     let tip = initialTip;
     const reads = [];
-    const client = fakeClient((path, query) => {
+    const client = fakeClient(async (path, query) => {
+      if (path === mrPath) {
+        const first = reads.length === 0;
+        // Record MR completion so a concurrent branch lookup appears before the response.
+        await Promise.resolve();
+        if (!first && tip === head) tip = finalTip;
+        reads.push(mrPath);
+        return { ...defaults, detailed_merge_status: first ? initialStatus : finalStatus };
+      }
       reads.push(path);
       if (path === branchPath) return { name: 'dev', commit: { id: tip } };
-      if (path === mrPath) {
-        if (head === initialTip && reads.length > 1) tip = finalTip;
-        return {
-          ...defaults,
-          detailed_merge_status: tip === initialTip ? 'mergeable' : 'conflict',
-        };
-      }
       expect(path).toBe(comparePath);
-      expect(head).not.toBe(initialTip);
-      expect(query).toEqual({ from: head, to: initialTip, straight: true });
+      expect(tip).not.toBe(head);
+      expect(query).toEqual({ from: head, to: tip, straight: true });
+      if (tip !== initialTip) return { commit: { id: tip }, commits: [{ id: tip }] };
       tip = finalTip;
       return comparison;
     });
     return { reads, state: handlers['pr.merge-state'](client, { ref }) };
   }
 
-  test('compares from the head to the current target-branch SHA', async () => {
+  test('pr.merge-state reports a conflict on a stable target one commit ahead', async () => {
     const { state } = observeMergeState({
+      initialStatus: 'checking',
+      finalStatus: 'conflict',
       comparison: { compare_timeout: true, commit: { id: base }, commits: [{ id: base }] },
     });
     await expect(state).resolves.toEqual({
-      ref,
-      head_revision: head,
-      base_branch: 'dev',
+      ...mergeStateFields,
       base_revision: base,
       behind: 1,
-      mergeable: 'clean',
-      merge_commit: null,
+      mergeable: 'conflict',
     });
   });
 
-  for (const [scenario, initialTip, expectedReads] of [
-    ['distinct SHAs', base, [mrPath, branchPath, comparePath, mrPath, branchPath]],
-    ['equal SHAs', head, [mrPath, branchPath, mrPath, branchPath]],
+  for (const [scenario, initialTip, expectedReads, finalStatus, mergeable] of [
+    ['distinct SHAs', base, readsWithComparison, 'conflict', 'conflict'],
+    ['equal SHAs', head, [mrPath, branchPath, mrPath, branchPath], 'mergeable', 'clean'],
   ]) {
-    test(`pr.merge-state rejects a target change starting from ${scenario}`, async () => {
-      const { reads, state } = observeMergeState({ initialTip, finalTip: 'd'.repeat(40) });
-      await expect(state).rejects.toMatchObject({ kind: 'conflict' });
-      expect(reads).toEqual(expectedReads);
+    test(`pr.merge-state never mixes target revisions starting from ${scenario}`, async () => {
+      const finalTip = 'd'.repeat(40);
+      const { reads, state } = observeMergeState({ initialTip, finalTip, finalStatus });
+      await state.then(
+        (result) => {
+          expect(reads).toEqual([...expectedReads, ...readsWithComparison]);
+          expect(result).toEqual({
+            ...mergeStateFields,
+            base_revision: finalTip,
+            behind: 1,
+            mergeable,
+          });
+        },
+        (error) => {
+          expect(reads).toEqual(expectedReads);
+          expect(error).toMatchObject({ kind: 'conflict' });
+        },
+      );
     });
 
     test(`pr.merge-state reports zero behind for a stable target with ${scenario}`, async () => {
       const { reads, state } = observeMergeState({ initialTip });
       await expect(state).resolves.toEqual({
-        ref,
-        head_revision: head,
-        base_branch: 'dev',
+        ...mergeStateFields,
         base_revision: initialTip,
         behind: 0,
         mergeable: 'clean',
-        merge_commit: null,
       });
       expect(reads).toEqual(expectedReads);
     });
