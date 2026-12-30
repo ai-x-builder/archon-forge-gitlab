@@ -1,3 +1,0 @@
-settings:
-  # Every change waits for an operator to approve landing.
-  land_gate: shadow
