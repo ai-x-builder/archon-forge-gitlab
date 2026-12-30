@@ -393,19 +393,25 @@ describe('GitLab merge requests', () => {
     return { reads, state: handlers['pr.merge-state'](client, { ref }) };
   }
 
-  test('pr.merge-state reports a conflict on a stable target one commit ahead', async () => {
-    const { state } = observeMergeState({
-      initialStatus: 'checking',
-      finalStatus: 'conflict',
-      comparison: { compare_timeout: true, commit: { id: base }, commits: [{ id: base }] },
+  for (const [initialStatus, finalStatus, mergeable] of [
+    ['mergeable', 'mergeable', 'clean'],
+    ['checking', 'conflict', 'conflict'],
+  ]) {
+    test(`pr.merge-state reports ${mergeable} for a stable target one commit ahead`, async () => {
+      const { reads, state } = observeMergeState({
+        initialStatus,
+        finalStatus,
+        comparison: { compare_timeout: true, commit: { id: base }, commits: [{ id: base }] },
+      });
+      await expect(state).resolves.toEqual({
+        ...mergeStateFields,
+        base_revision: base,
+        behind: 1,
+        mergeable,
+      });
+      expect(reads).toEqual(readsWithComparison);
     });
-    await expect(state).resolves.toEqual({
-      ...mergeStateFields,
-      base_revision: base,
-      behind: 1,
-      mergeable: 'conflict',
-    });
-  });
+  }
 
   for (const [scenario, initialTip, expectedReads, finalStatus, mergeable] of [
     ['distinct SHAs', base, readsWithComparison, 'conflict', 'conflict'],
