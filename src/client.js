@@ -90,15 +90,18 @@ function failureForHttp({ status, headers }, method) {
   });
 }
 
-async function responseJson(response, method) {
-  if (response.status === 204) return null;
-  const outcome = method === 'GET' ? 'refused' : 'verification_failed';
-  let text;
+async function responseText(response, outcome) {
   try {
-    text = await response.text();
+    return await response.text();
   } catch {
     throw new ForgeFailure('unavailable', 'Could not read the GitLab response body', outcome);
   }
+}
+
+async function responseJson(response, method) {
+  if (response.status === 204) return null;
+  const outcome = method === 'GET' ? 'refused' : 'verification_failed';
+  const text = await responseText(response, outcome);
   try {
     return JSON.parse(text);
   } catch {
@@ -206,12 +209,7 @@ export class GitLabClient {
   }
 
   async text(path, query) {
-    const response = await this.stream(path, query);
-    try {
-      return await response.text();
-    } catch {
-      throw new ForgeFailure('unavailable', 'Could not read the GitLab response body');
-    }
+    return responseText(await this.stream(path, query), 'refused');
   }
 
   async *pages(path, query, requestedPageSize = PAGE_SIZE) {
