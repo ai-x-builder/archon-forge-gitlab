@@ -600,6 +600,10 @@ async function mergeState(client, { ref }) {
   ) {
     throw new ForgeFailure('conflict', 'The merge request changed during the branch comparison');
   }
+  const finalBase = await readBranch(client, ref.repo, before.target_branch);
+  if (finalBase !== base) {
+    throw new ForgeFailure('conflict', 'The target branch changed while reading merge state');
+  }
   const mergeable =
     after.has_conflicts === true || after.detailed_merge_status === 'conflict'
       ? 'conflict'
