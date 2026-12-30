@@ -507,29 +507,57 @@ test('rejects quick actions and lossy note bodies before reaching GitLab', async
   );
 });
 
-test('decodes UTF-8 source files and rejects a mismatched revision', async () => {
+function readRepoFile(fields) {
   const path = 'src/example.js';
-  const text = '// Click “Save”';
-  let commit = 'a'.repeat(40);
-  const revision = commit;
+  const revision = 'a'.repeat(40);
   const client = fixture((method, url) => {
     expect(method).toBe('GET');
     expect(url.pathname).toBe(
       '/api/v4/projects/group%2Fsubgroup%2Fproject/repository/files/src%2Fexample.js',
     );
     expect(url.searchParams.get('ref')).toBe(revision);
-    return {
-      file_path: path,
-      commit_id: commit,
-      encoding: 'base64',
-      content: Buffer.from(text).toString('base64'),
-    };
+    return { file_path: path, commit_id: revision, encoding: 'base64', content: 'YQ==', ...fields };
   });
-  expect(await call(client, 'repo.file', { repo, path, revision })).toMatchObject({ text });
-  commit = 'b'.repeat(40);
-  await expect(call(client, 'repo.file', { repo, path, revision })).rejects.toMatchObject({
+  return call(client, 'repo.file', { repo, path, revision });
+}
+
+test.each([
+  ['', ''],
+  ['YQ==', 'a'],
+  ['YWI=', 'ab'],
+  ['YWJj', 'abc'],
+  ['Pz8/Pj4+', '???>>>'],
+  ['YR==', 'a'], // Unused padding bits need not be zero.
+  ['Ly8gQ2xpY2sg4oCcU2F2ZeKAnQ==', '// Click “Save”'],
+])('repo.file decodes %j as UTF-8', async (content, text) => {
+  expect((await readRepoFile({ content })).text).toBe(text);
+});
+
+test.each([5, 6])('repo.file returns all %i MiB at the pinned revision', async (sizeMiB) => {
+  const bytes = Buffer.alloc(sizeMiB * 1024 ** 2, 0x61);
+  const { text } = await readRepoFile({ content: bytes.toString('base64') });
+  expect(text === bytes.toString('utf8')).toBe(true);
+});
+
+test.each([
+  'YQ', 'YQ=', 'YWJjZ', 'YW!J', 'YW-J', 'YW_J', 'YW J', 'YWJ\n',
+  '=AAA', 'AA=A', 'YQ=A', 'A===', 'YQ==AAAA',
+])('repo.file rejects malformed Base64 %j before decoding', async (content) => {
+  await expect(readRepoFile({ content })).rejects.toMatchObject({
     kind: 'invalid_response',
+    message: 'GitLab file read-back did not match its path, commit, or encoding',
   });
+});
+
+test.each([
+  ['invalid UTF-8', { content: Buffer.from([0xc3, 0x28]).toString('base64') }],
+  ['embedded NUL', { content: Buffer.from([0x61, 0, 0x62]).toString('base64') }],
+  ['a mismatched path', { file_path: 'src/other.js' }],
+  ['a mismatched revision', { commit_id: 'b'.repeat(40) }],
+  ['the wrong encoding', { encoding: 'text' }],
+  ['non-string content', { content: null }],
+])('repo.file rejects %s', async (_, fields) => {
+  await expect(readRepoFile(fields)).rejects.toMatchObject({ kind: 'invalid_response' });
 });
 
 test('lists user notes, then upserts the canonical note and independently reads it back', async () => {
