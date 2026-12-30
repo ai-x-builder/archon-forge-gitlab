@@ -103,6 +103,43 @@ test('keeps credentials on the configured origin and follows GitLab pagination',
   expect(() => client.project({ ...project, path: 'group/../project' })).toThrow(ForgeFailure);
 });
 
+function clientWithResponse(response) {
+  return new GitLabClient({
+    host, origin: 'https://' + host, token: 'fake-token',
+    fetchImpl: async () => response,
+  });
+}
+
+test('JSON reads and writes accept 204 but an empty 200 is invalid', async () => {
+  const client = clientWithResponse(new Response(null, { status: 204 }));
+  expect(await client.get('/projects/1')).toBeNull();
+  expect(await client.write('DELETE', '/projects/1')).toBeNull();
+  await expect(clientWithResponse(new Response('')).get('/projects/1')).rejects.toMatchObject({
+    kind: 'invalid_response', outcome: 'refused',
+  });
+});
+
+test('pagination requires a list and the expected next page before yielding', async () => {
+  for (const response of [
+    Response.json({}),
+    new Response(null, { status: 204 }),
+    Response.json([], { headers: { 'x-next-page': '3' } }),
+  ]) {
+    const pages = clientWithResponse(response).pages('/projects/1/labels');
+    await expect(pages.next()).rejects.toMatchObject({ kind: 'invalid_response' });
+  }
+});
+
+test('an interrupted GraphQL response makes project label settings unavailable', async () => {
+  const body = new ReadableStream({
+    pull(controller) { controller.error(new Error('interrupted')); },
+  });
+  const client = clientWithResponse(new Response(body));
+  await expect(client.projectLabelSettings(project)).rejects.toMatchObject({
+    kind: 'unavailable', outcome: 'refused',
+  });
+});
+
 test('does not follow credential-bearing redirects and preserves an uncertain write', async () => {
   const client = new GitLabClient({
     host,

@@ -92,14 +92,17 @@ function failureForHttp({ status, headers }, method) {
 
 async function responseJson(response, method) {
   if (response.status === 204) return null;
+  const outcome = method === 'GET' ? 'refused' : 'verification_failed';
+  let text;
   try {
-    return await response.json();
+    text = await response.text();
   } catch {
-    throw new ForgeFailure(
-      'invalid_response',
-      'GitLab returned an invalid or incomplete JSON response',
-      method === 'GET' ? 'refused' : 'verification_failed',
-    );
+    throw new ForgeFailure('unavailable', 'Could not read the GitLab response body', outcome);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ForgeFailure('invalid_response', 'GitLab returned an invalid JSON response', outcome);
   }
 }
 
@@ -215,12 +218,7 @@ export class GitLabClient {
     const perPage = Math.min(requestedPageSize, PAGE_SIZE);
     for (let page = 1; page <= MAX_PAGES; page++) {
       const response = await this.stream(path, { ...query, per_page: perPage, page });
-      let members;
-      try {
-        members = await response.json();
-      } catch {
-        throw new ForgeFailure('invalid_response', 'GitLab returned an invalid paginated response');
-      }
+      const members = await responseJson(response, 'GET');
       if (!Array.isArray(members)) {
         throw new ForgeFailure('invalid_response', 'Expected a paginated GitLab list');
       }

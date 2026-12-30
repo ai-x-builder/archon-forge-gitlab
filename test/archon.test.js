@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createServer } from 'node:net';
 import { forgeResponseSchema, pluginMetadataSchema } from '../vendor/forge/operations';
 import { matchesForgeOperationResponse } from '../vendor/forge/response-match';
 import { execute } from './cli.js';
@@ -90,6 +91,97 @@ test('a rejected pre-read is a refusal and never discloses the response body', a
     expect(observed).toEqual([['GET', 'fake-token']]);
   } finally {
     await server.stop(true);
+  }
+});
+
+const truncated = { body: '[', length: 500 };
+const malformed = { body: '[' };
+const labels = { body: JSON.stringify([{ name: 'bug' }]) };
+
+// Send the same bytes with different declared lengths so only the transfer differs.
+async function runJsonFixture(prepare) {
+  const sockets = new Set();
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const repo = { host: new URL(origin).host, path: 'group/project' };
+    const ref = { repo, number: 17 };
+    const issue = {
+      body: JSON.stringify({
+        iid: 17, state: 'opened', web_url: origin + '/group/project/-/issues/17',
+        title: 'Fixture issue', description: 'before', labels: [],
+      }),
+    };
+    const { input, exchanges } = prepare({ repo, ref, issue });
+    const requests = [];
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+      let request = '';
+      socket.on('data', function receive(chunk) {
+        request += chunk;
+        if (!request.includes('\r\n\r\n')) return;
+        socket.off('data', receive);
+        const [method, route] = request.split(' ', 2);
+        const page = new URL(route, origin).searchParams.get('page');
+        const reply = exchanges[requests.length]?.[1];
+        requests.push(page ? method + ' page ' + page : method);
+        if (!reply) return socket.destroy();
+        const { body, length = Buffer.byteLength(body), next = '' } = reply;
+        socket.write(
+          'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n' +
+          'Content-Length: ' + length + '\r\nX-Next-Page: ' + next + '\r\n\r\n' + body,
+        );
+        // Let fetch observe the successful headers before cutting the body short.
+        if (length > Buffer.byteLength(body)) setTimeout(() => socket.end(), 25);
+        else socket.end();
+      });
+    });
+    const { response } = await runOperation({ operationId: 'json', ...input }, origin);
+    expect(requests).toEqual(exchanges.map(([request]) => request));
+    return response;
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+for (const op of ['workitem.view', 'repo.labels.list']) {
+  test(op + ' distinguishes interrupted, malformed and valid JSON', async () => {
+    const view = op === 'workitem.view';
+    const run = (reply) => runJsonFixture(({ repo, ref, issue }) => view
+      ? { input: { op, ref }, exchanges: [['GET', reply ?? issue]] }
+      : { input: { op, repo }, exchanges: [['GET page 1', reply ?? labels]] });
+    expect(await run(truncated)).toMatchObject({ ok: false, error: { kind: 'unavailable' } });
+    expect(await run(malformed)).toMatchObject({ ok: false, error: { kind: 'invalid_response' } });
+    const value = view ? { title: 'Fixture issue', body: 'before' } : { labels: [{ name: 'bug' }] };
+    expect(await run()).toMatchObject({ ok: true, result: { op, value } });
+  });
+}
+
+test('a truncated second page fails the whole label scan', async () => {
+  const response = await runJsonFixture(({ repo }) => ({
+    input: { op: 'repo.labels.list', repo },
+    exchanges: [['GET page 1', { ...labels, next: '2' }], ['GET page 2', truncated]],
+  }));
+  expect(response).toMatchObject({ ok: false, error: { kind: 'unavailable' } });
+});
+
+test('an unreadable edit response or read-back leaves one unverified write', async () => {
+  for (const [kind, ...edit] of [
+    ['unavailable', ['PUT', truncated]],
+    ['invalid_response', ['PUT', malformed]],
+    ['unavailable', ['PUT', { body: '{"iid":17,"description":"after"}' }], ['GET', truncated]],
+  ]) {
+    const response = await runJsonFixture(({ ref, issue }) => ({
+      input: { op: 'workitem.edit-body', ref, body: 'after' },
+      exchanges: [['GET', issue], ...edit],
+    }));
+    expect(response).toMatchObject({
+      ok: false, error: { kind },
+      mutation: { outcome: 'verification_failed', leaveBehind: expect.any(String) },
+    });
   }
 });
 
