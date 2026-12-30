@@ -610,6 +610,19 @@ async function changeLabel(client, { subject, name }, adding) {
   });
 }
 
+function isBase64FileContent(content) {
+  // Bun 1.4.5 can reject valid 6 MiB files when a regex repeats a four-character group.
+  if (typeof content !== 'string' || content.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(content)) {
+    return false;
+  }
+  const padding = content.indexOf('=');
+  return (
+    padding === -1 ||
+    padding === content.length - 1 ||
+    (padding === content.length - 2 && content.endsWith('=='))
+  );
+}
+
 async function repoFile(client, { repo, path, revision }) {
   if (
     typeof path !== 'string' ||
@@ -630,8 +643,7 @@ async function repoFile(client, { repo, path, revision }) {
     file.file_path !== path ||
     file.commit_id !== revision ||
     file.encoding !== 'base64' ||
-    typeof file.content !== 'string' ||
-    !/^(?:[a-zA-Z0-9+/]{4})*(?:[a-zA-Z0-9+/]{2}==|[a-zA-Z0-9+/]{3}=)?$/.test(file.content)
+    !isBase64FileContent(file.content)
   ) {
     throw invalid('GitLab file read-back did not match its path, commit, or encoding');
   }
